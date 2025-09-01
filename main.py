@@ -6,8 +6,6 @@ import hashlib
 from datetime import datetime
 
 app = FastAPI()
-app.mount("/", StaticFiles(directory="frontend/dist", html=True), name="frontend")
-
 
 @app.post("/api/upload")
 async def upload_file(file: UploadFile = File(...)):
@@ -26,4 +24,18 @@ async def upload_file(file: UploadFile = File(...)):
     # 儲存檔案
     with open(save_path, "wb") as f:
         f.write(contents)
+        # 寫入資料庫
+        from prisma import Prisma
+        prisma = Prisma()
+        await prisma.connect()
+        await prisma.file.create({
+            'data': {
+                'filename': new_filename,
+                'size': len(contents),
+                'status': 'pending',
+            }
+        })
+        await prisma.disconnect()
     return JSONResponse({"filename": new_filename, "path": save_path})
+
+app.mount("/", StaticFiles(directory="frontend/dist", html=True), name="frontend")

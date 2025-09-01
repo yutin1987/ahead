@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+*.pyo
+*.pyd
+*.db
+*.sqlite3
+*.log
+*.env
+.env*
+*.venv
+venv/
+ENV/
+.envrc
+.mypy_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.cache/
+*.mo
+*.pot
+*.pyc
+# VSCode
+.vscode/
+# macOS
+.DS_Store
+# Ignore data folder
+data/
