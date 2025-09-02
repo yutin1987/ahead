@@ -1,7 +1,7 @@
 # 使用官方 Python 映像檔
 FROM python:3.11-slim
 
-# 安裝系統依賴
+# 安裝系統依賴包括 Node.js
 RUN apt-get update && \
     apt-get install -y \
     postgresql \
@@ -10,7 +10,9 @@ RUN apt-get update && \
     git \
     gcc \
     python3-dev \
-    libpq-dev && \
+    libpq-dev \
+    nodejs \
+    npm && \
     rm -rf /var/lib/apt/lists/*
 
 # 建立工作目錄
@@ -20,6 +22,18 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
+
+# 複製 frontend package.json 並安裝 Node.js 依賴
+COPY frontend/package.json frontend/package-lock.json* ./frontend/
+WORKDIR /app/frontend
+RUN npm install
+
+# 複製 frontend 程式碼並構建
+COPY frontend/ ./
+RUN npm run build
+
+# 回到根目錄
+WORKDIR /app
 
 # 複製專案檔案
 COPY . /app
