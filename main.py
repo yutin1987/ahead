@@ -9,6 +9,7 @@ import hashlib
 import jwt
 import os
 import secrets
+import string
 from datetime import datetime, timedelta
 from typing import Optional, List
 
@@ -75,10 +76,10 @@ class FileRecord(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, nullable=True)  # 暫時允許為空，之後可以加入外鍵約束
     filename = Column(String(255), nullable=False)
-    original_filename = Column(String(255), nullable=False)
     file_size = Column(Integer, nullable=False)
     file_path = Column(Text, nullable=False)
     status = Column(String(50), default="pending")
+    download_key = Column(String(20), nullable=True)  # 匿名上傳時的下載金鑰
     uploaded_at = Column(DateTime, default=datetime.utcnow)
 
 # FastAPI Application
@@ -143,9 +144,9 @@ class FileResponseModel(BaseModel):
     """檔案回應模型"""
     id: int
     filename: str
-    original_filename: str
     file_size: int
     status: str
+    download_key: Optional[str] = None  # 匿名上傳時提供
     uploaded_at: datetime
 
 # Security
@@ -173,6 +174,11 @@ def generate_filename(original_filename: str, content: bytes) -> str:
     file_hash = hashlib.sha256(content).hexdigest()[:8]
     extension = os.path.splitext(original_filename)[1]
     return f"{timestamp}_{file_hash}{extension}"
+
+def generate_download_key() -> str:
+    """產生20字元的下載金鑰（只包含小寫英文字母和數字）"""
+    characters = string.ascii_lowercase + string.digits
+    return ''.join(secrets.choice(characters) for _ in range(20))
 
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
@@ -373,14 +379,19 @@ async def upload_file(
         async with aiofiles.open(save_path, "wb") as f:
             await f.write(contents)
         
+        # 為匿名上傳生成下載金鑰
+        download_key = None
+        if current_user is None:
+            download_key = generate_download_key()
+        
         # 寫入資料庫
         file_record = FileRecord(
             user_id=current_user.id if current_user else None,
             filename=new_filename,
-            original_filename=file.filename,
             file_size=len(contents),
             file_path=save_path,
-            status='pending'
+            status='pending',
+            download_key=download_key
         )
         
         db.add(file_record)
@@ -390,9 +401,9 @@ async def upload_file(
         return FileResponseModel(
             id=file_record.id,
             filename=file_record.filename,
-            original_filename=file_record.original_filename,
             file_size=file_record.file_size,
             status=file_record.status,
+            download_key=file_record.download_key,
             uploaded_at=file_record.uploaded_at
         )
     
@@ -426,13 +437,57 @@ async def get_user_files(
         FileResponseModel(
             id=file.id,
             filename=file.filename,
-            original_filename=file.original_filename,
             file_size=file.file_size,
             status=file.status,
+            download_key=file.download_key,
             uploaded_at=file.uploaded_at
         )
         for file in files
     ]
+
+@app.get("/api/download/{download_key}")
+async def download_file_by_key(
+    download_key: str,
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    通過下載金鑰下載檔案（用於匿名上傳的檔案）
+    
+    Args:
+        download_key: 檔案的下載金鑰
+        db: 資料庫會話
+        
+    Returns:
+        FileResponse: 檔案下載回應
+        
+    Raises:
+        HTTPException: 當找不到檔案或檔案不存在時
+    """
+    # 查找具有指定 download_key 的檔案
+    result = await db.execute(
+        select(FileRecord).where(FileRecord.download_key == download_key)
+    )
+    file_record = result.scalar_one_or_none()
+    
+    if not file_record:
+        raise HTTPException(
+            status_code=404, 
+            detail="找不到指定的檔案或下載金鑰無效"
+        )
+    
+    # 檢查檔案是否存在於檔案系統中
+    if not os.path.exists(file_record.file_path):
+        raise HTTPException(
+            status_code=404, 
+            detail="檔案不存在於伺服器上"
+        )
+    
+    # 返回檔案下載回應
+    return FileResponse(
+        path=file_record.file_path,
+        filename=file_record.filename,
+        media_type='application/octet-stream'
+    )
 
 # 首先掛載靜態文件
 app.mount("/static", StaticFiles(directory="frontend/dist/assets"), name="static")

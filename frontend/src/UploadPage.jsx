@@ -2,10 +2,19 @@ import React, { useState } from 'react';
 
 function UploadPage() {
   const [result, setResult] = useState('');
+  const [downloadUrl, setDownloadUrl] = useState('');
+  const [copySuccess, setCopySuccess] = useState(false);
+  
   const handleSubmit = async (e) => {
     e.preventDefault();
     const fileInput = e.target.elements.file;
     if (!fileInput.files.length) return;
+    
+    // 重置狀態
+    setResult('');
+    setDownloadUrl('');
+    setCopySuccess(false);
+    
     const formData = new FormData();
     formData.append('file', fileInput.files[0]);
     try {
@@ -13,10 +22,43 @@ function UploadPage() {
         method: 'POST',
         body: formData
       });
-      const text = await res.text();
-      setResult(res.ok ? '上傳成功！' : `錯誤：${text}`);
-    } catch (err) {
+      
+      if (res.ok) {
+        const data = await res.json();
+        setResult('上傳成功！');
+
+        console.log(data);
+        
+        // 如果有 download_key，生成下載網址
+        if (data.download_key) {
+          const downloadLink = `${window.location.origin}/api/download/${data.download_key}`;
+          setDownloadUrl(downloadLink);
+        }
+      } else {
+        const text = await res.text();
+        setResult(`錯誤：${text}`);
+      }
+    } catch {
       setResult('上傳失敗');
+    }
+  };
+  
+  const copyToClipboard = async () => {
+    try {
+      await navigator.clipboard.writeText(downloadUrl);
+      setCopySuccess(true);
+      setTimeout(() => setCopySuccess(false), 2000); // 2秒後重置
+    } catch (err) {
+      console.error('複製失敗:', err);
+      // 降級方案：使用傳統的複製方法
+      const textArea = document.createElement('textarea');
+      textArea.value = downloadUrl;
+      document.body.appendChild(textArea);
+      textArea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textArea);
+      setCopySuccess(true);
+      setTimeout(() => setCopySuccess(false), 2000);
     }
   };
   
@@ -57,6 +99,33 @@ function UploadPage() {
                 : 'bg-red-50 text-red-800 border border-red-200'
             }`}>
               {result}
+            </div>
+          )}
+          
+          {downloadUrl && (
+            <div className="mt-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+              <h3 className="text-sm font-semibold text-blue-900 mb-3">下載網址</h3>
+              <div className="flex items-center space-x-2">
+                <input
+                  type="text"
+                  value={downloadUrl}
+                  readOnly
+                  className="flex-1 px-3 py-2 text-sm bg-white border border-blue-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <button
+                  onClick={copyToClipboard}
+                  className={`px-4 py-2 text-sm font-medium rounded-lg transition-all duration-200 ${
+                    copySuccess
+                      ? 'bg-green-600 text-white'
+                      : 'bg-blue-600 text-white hover:bg-blue-700'
+                  }`}
+                >
+                  {copySuccess ? '已複製!' : '複製'}
+                </button>
+              </div>
+              <p className="text-xs text-blue-700 mt-2">
+                請保存此網址，您可以使用它來下載您的檔案
+              </p>
             </div>
           )}
         </div>
