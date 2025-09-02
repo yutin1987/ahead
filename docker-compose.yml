@@ -1,0 +1,83 @@
+services:
+  # PostgreSQL 資料庫
+  postgres:
+    image: postgres:15
+    container_name: ahead_postgres
+    environment:
+      POSTGRES_DB: fastapidb
+      POSTGRES_USER: fastapi
+      POSTGRES_PASSWORD: fastapi
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fastapi -d fastapidb"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Redis 用於 Celery 訊息佇列
+  redis:
+    image: redis:7-alpine
+    container_name: ahead_redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # FastAPI 應用（包含前端靜態檔案）
+  fastapi:
+    build: .
+    container_name: ahead_fastapi
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - DATABASE_URL=postgresql://fastapi:fastapi@postgres:5432/fastapidb
+      - REDIS_URL=redis://redis:6379/0
+      - JWT_SECRET=your-super-secret-jwt-key-change-in-production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Celery Worker 用於處理 FCS 檔案
+  celery-worker:
+    build: .
+    container_name: ahead_celery_worker
+    command: celery -A celery_app worker --loglevel=info --queues=fcs_processing
+    volumes:
+      - ./data:/app/data
+    environment:
+      - DATABASE_URL=postgresql://fastapi:fastapi@postgres:5432/fastapidb
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Celery Flower 用於監控任務（可選）
+  celery-flower:
+    build: .
+    container_name: ahead_celery_flower
+    command: celery -A celery_app flower --port=5555
+    ports:
+      - "5555:5555"
+    environment:
+      - DATABASE_URL=postgresql://fastapi:fastapi@postgres:5432/fastapidb
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

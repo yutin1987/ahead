@@ -2,7 +2,7 @@
 Flow Cytometry Data Management API
 
 A FastAPI application for managing flow cytometry (.fcs) files with user authentication.
-Uses SQLAlchemy ORM for database operations.
+Uses SQLAlchemy ORM for database operations and Celery for async FCS file processing.
 """
 
 import hashlib
@@ -24,6 +24,9 @@ from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy import select
+
+# Celery
+from celery_app import celery_app
 
 # Configuration
 JWT_SECRET = os.getenv("JWT_SECRET", "your_jwt_secret_key")  # 建議從環境變數讀取
@@ -81,6 +84,12 @@ class FileRecord(Base):
     status = Column(String(50), default="pending")
     download_key = Column(String(20), nullable=True)  # 匿名上傳時的下載金鑰
     uploaded_at = Column(DateTime, default=datetime.utcnow)
+    
+    # FCS 檔案相關欄位
+    fcs_version = Column(String(10), nullable=True)  # FCS 版本 (如 3.0, 3.1)
+    parameter_names = Column(Text, nullable=True)  # PnN 參數名稱，以 JSON 格式儲存
+    event_count = Column(Integer, nullable=True)  # event 數量
+    processed_at = Column(DateTime, nullable=True)  # 處理完成時間
 
 # FastAPI Application
 app = FastAPI(
@@ -148,6 +157,12 @@ class FileResponseModel(BaseModel):
     status: str
     download_key: Optional[str] = None  # 匿名上傳時提供
     uploaded_at: datetime
+    
+    # FCS 檔案相關欄位
+    fcs_version: Optional[str] = None
+    parameter_names: Optional[str] = None  # JSON 字串格式
+    event_count: Optional[int] = None
+    processed_at: Optional[datetime] = None
 
 # Security
 security = HTTPBearer()
@@ -398,13 +413,29 @@ async def upload_file(
         await db.commit()
         await db.refresh(file_record)
         
+        # 觸發 Celery 任務處理 FCS 檔案
+        try:
+            task = celery_app.send_task(
+                "celery_app.process_fcs_file",
+                args=[file_record.id],
+                queue="fcs_processing"
+            )
+            print(f"✅ 已排程 FCS 檔案處理任務，任務 ID: {task.id}, 檔案 ID: {file_record.id}")
+        except Exception as celery_error:
+            print(f"⚠️ Celery 任務排程失敗: {str(celery_error)}")
+            # 即使 Celery 任務排程失敗，檔案上傳仍然成功
+        
         return FileResponseModel(
             id=file_record.id,
             filename=file_record.filename,
             file_size=file_record.file_size,
             status=file_record.status,
             download_key=file_record.download_key,
-            uploaded_at=file_record.uploaded_at
+            uploaded_at=file_record.uploaded_at,
+            fcs_version=file_record.fcs_version,
+            parameter_names=file_record.parameter_names,
+            event_count=file_record.event_count,
+            processed_at=file_record.processed_at
         )
     
     except Exception as e:
@@ -440,7 +471,11 @@ async def get_user_files(
             file_size=file.file_size,
             status=file.status,
             download_key=file.download_key,
-            uploaded_at=file.uploaded_at
+            uploaded_at=file.uploaded_at,
+            fcs_version=file.fcs_version,
+            parameter_names=file.parameter_names,
+            event_count=file.event_count,
+            processed_at=file.processed_at
         )
         for file in files
     ]

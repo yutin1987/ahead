@@ -38,21 +38,16 @@ WORKDIR /app
 # 複製專案檔案
 COPY . /app
 
-# 設定 PostgreSQL
-USER postgres
-RUN /etc/init.d/postgresql start && \
-    psql --command "CREATE USER fastapi WITH PASSWORD 'fastapi';" && \
-    createdb -O fastapi fastapidb
-USER root
+# 建立資料目錄
+RUN mkdir -p /app/data
 
 # 設定環境變數
-ENV DATABASE_URL=postgresql://fastapi:fastapi@localhost:5432/fastapidb
+ENV DATABASE_URL=postgresql://fastapi:fastapi@postgres:5432/fastapidb
+ENV REDIS_URL=redis://redis:6379/0
 ENV JWT_SECRET=your-super-secret-jwt-key-change-in-production
 
 # 暴露端口
 EXPOSE 8000
 
-# 啟動命令
-CMD service postgresql start && \
-    sleep 5 && \
-    uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+# 預設啟動命令（可以在 docker-compose 中覆寫）
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
